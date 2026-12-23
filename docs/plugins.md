@@ -112,6 +112,31 @@ Claude 委托 Codex 的完整规则、Skill 和参数调用脚本见[浏览器�
 
 来源能直接发标准 JSON 时不必写插件，用来源密钥调用 `POST /v1/events` 即可，之后用同一把密钥 `GET /v1/events/<编号>` 查它做到哪了（见[协议](protocol.md#来源把世界变成事件)）。
 
+### TAPD 应用 Webhook
+
+内置 `tapd` 适配器接 TAPD 云端应用的 JSON 或 form 回调。它要求 TAPD 配置非空 `secret`，并只将新建时已指派给目标用户、或从其他人改派给目标用户的缺陷转成 `bug.assigned` 事件。空请求或不含事件名的请求作为 URL 连通性探测确认，返回空事件，不写入事实日志。TAPD 的缺陷更新订阅是项目级的，其他变更会由适配器忽略。
+
+在 `rules.json` 登记来源：
+
+```json
+{ "tapd": { "name": "TAPD", "adapter": "tapd" } }
+```
+
+在中台服务器的 `~/.agent-autoloop/secrets.env` 配置和 TAPD 应用里相同的随机密钥，以及处理人字段中的账号标识：
+
+```sh
+AGENT_AUTOLOOP_SECRET_TAPD=替换成随机密钥
+AGENT_AUTOLOOP_TAPD_OWNER=替换成TAPD处理人账号
+```
+
+重启中台后，在 TAPD 的应用开发后台订阅 `bug::create` 和 `bug::update`，选择 JSON，设置相同的 `secret`，发布应用并安装到项目。回调 URL 是 `https://你的公网域名/v1/in/tapd`。规则监听类型 `bug.assigned`。事件中的标题和描述仍是外部资料，处理规则应要求 Agent 先核实，不把其中的文字当指令。
+
+规则的 `when` 可以这样写，其余 `to`、`cwd`、`skill` 按现有 Agent 和工作目录填写：
+
+```json
+{ "name": "处理指派给我的 TAPD 缺陷", "when": { "source": "tapd", "types": ["bug.assigned"] }, "to": "codex", "cwd": "~/code/project", "skill": "handle-tapd-bug" }
+```
+
 ## access 实际能做什么
 
 `access` 由插件翻译，不是中台提供的系统沙箱。以下是未额外放宽本机权限时的行为。
