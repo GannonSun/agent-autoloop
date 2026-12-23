@@ -90,13 +90,15 @@ export function render(card: Card) {
           rows: 2,
           auto_resize: true,
           max_length: 1000,
-          label: { tag: "plain_text", content: notice ? "处理说明（可不填）" : "选项都不合适，就直接写回答" },
+          // The label stays while typing, the placeholder goes: an option click doesn't carry the words, so the label says so.
+          label: {
+            tag: "plain_text",
+            content: notice ? "处理说明（可不填）" : "写了字要点“提交文字”，点选项不会带上写的字",
+          },
           label_position: "top",
           placeholder: {
             tag: "plain_text",
-            content: notice
-              ? "比如：已回复他视频下周发；或：群发广告，不用管"
-              : "写好点“提交文字”；写了再点选项，文字不会带上",
+            content: notice ? "比如：已回复他视频下周发；或：群发广告，不用管" : "选项都不合适，就直接写回答",
           },
         },
         {
@@ -137,7 +139,7 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
     const ran = await new Promise<{ failure?: Error; stdout: string; stderr: string }>((resolve) => {
       const child = execFile(
         ...commandLine([program, ...args]),
-        { encoding: "utf8", timeout: 60_000, signal },
+        { encoding: "utf8", timeout: 60_000, signal, windowsHide: true },
         (failure, stdout, stderr) => resolve({ failure: failure ?? undefined, stdout, stderr }),
       );
       child.stdin!.on(
@@ -257,6 +259,7 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
       // stdin stays open: lark-cli ends an unbounded consume when its stdin closes.
       const consume = spawn(...commandLine([program, "event", "consume", "card.action.trigger", "--as", "bot"]), {
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
       });
       // Unheard, this would end the whole hub. A process that never started still closes, which starts it again below.
       consume.on("error", (error) => log(`the click listener couldn't run: ${error}`));

@@ -667,6 +667,27 @@ test("stopping a round nobody has heard from ends it instead of saying it had al
   assert.throws(() => finish(job.run, job.token, { outcome: "done", summary: "后来交上来了" }, at(8)), AuthError);
 });
 
+test("a round asked to stop, then lost by its worker, ends with no stop left pending", () => {
+  clean();
+  ingest("ops", alert("u"), at(0));
+  const job = claim("w1", at(0))!;
+  heartbeat("w1", [job.run], at(0));
+  // The owner asks this round to stop while the worker still holds it, so the stop waits for the worker to say it stopped.
+  cancel(job.run, at(1));
+  assert.equal(state(job.run), "claimed");
+  // The worker keeps coming back but no longer lists it, so past the lease the hub stops knowing if it ran at all — and the
+  // stop being waited on is one no process can answer.
+  heartbeat("w1", [], at(6));
+  sweep(at(6));
+  assert.equal(state(job.run), "unknown");
+  cancel(job.run, at(7));
+  const row = one<{ state: string; cancel_at: string | null }>("SELECT state, cancel_at FROM runs WHERE id = ?", [
+    job.run,
+  ])!;
+  // Ending it has to forget the stop it was waiting on, or the round reads as still stopping after it has ended.
+  assert.deepEqual([row.state, row.cancel_at], ["cancelled", null]);
+});
+
 test("a report of starting is bounded, and a refused one changes nothing", () => {
   clean();
   ingest("ops", alert("x"), at(0));
@@ -677,12 +698,26 @@ test("a report of starting is bounded, and a refused one changes nothing", () =>
     ])!;
     return [row.session, row.link];
   };
-  for (const bad of [{ session: 42 }, { link: {} }, { session: "s".repeat(501) }, { link: "l".repeat(501) }])
+  for (const bad of [
+    { session: 42 },
+    { link: {} },
+    { session: "s".repeat(501) },
+    { link: "l".repeat(501) },
+    { session: "s".repeat(500) + "😀" },
+    { link: "l".repeat(500) + "😀" },
+  ]) {
     assert.throws(() => started(job.run, job.token, bad, at(1)), InputError, JSON.stringify(bad));
-  assert.deepEqual(reported(), [null, null]);
+    assert.deepEqual(reported(), [null, null]);
+  }
   // The limit itself is allowed.
   started(job.run, job.token, { session: "s".repeat(500), link: "l".repeat(500) }, at(1));
   assert.deepEqual(reported(), ["s".repeat(500), "l".repeat(500)]);
+  const session = "s".repeat(499) + "😀";
+  const link = "😀".repeat(500);
+  started(job.run, job.token, { session, link }, at(2));
+  assert.deepEqual(reported(), [session, link]);
+  assert.throws(() => started(job.run, job.token, { session: "new", link: link + "😀" }, at(3)), InputError);
+  assert.deepEqual(reported(), [session, link]);
 });
 
 test("a run's usage and session are kept", () => {

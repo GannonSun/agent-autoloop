@@ -18,6 +18,8 @@
 // A card closed while its first message is on the way never gets that message updated.
 // After a rule moves to another group, its next run isn't given the cards its earlier runs left open (issue #362).
 // A channel whose program keeps coming but whose last card didn't get through looks fine in the state (issue #290).
+// An older failed delivery still looks like the latest failure after a newer card gets through.
+// A channel that gave up on its last card still looks like it is retrying in the state.
 // A rule that lists its channels has its cards, and the notices of its runs, sent to others as well; one that lists none
 // stops reaching every channel; a notice of nobody's rule reaches only some. With defaultChannels, a card that names no
 // channels of its own (a tell, the hub's own alert, a task elsewhere asking, a rule without a list) still reaches every
@@ -544,6 +546,20 @@ test("the state says when a channel's last card didn't get through, and stops sa
   assert.equal(chat(at(1)).lastFailure, undefined);
 });
 
+test("a newer delivered card hides an older card's delivery error in the state", () => {
+  clean();
+  const now = at(0);
+  const older = tell("source:app:older", "应用", "上期周报", now).card;
+  failed("chat", older, nextCard("chat", now)!.version, "session not ready", now);
+  assert.equal(stateOf(now).channels.find((channel) => channel.id === "chat")!.lastFailure?.card, older);
+
+  const newest = tell("source:app:newest", "应用", "本期周报", now).card;
+  const sent = nextCard("chat", now)!;
+  assert.equal(sent.id, newest);
+  delivered("chat", newest, sent.version, "om_newest", now);
+  assert.equal(stateOf(now).channels.find((channel) => channel.id === "chat")!.lastFailure, undefined);
+});
+
 test("a failed send is retried further and further apart, then given up within the hour; a channel that never came hasn't failed", () => {
   clean();
   const id = tell("source:app:k", "应用", "周报来了", at(0)).card;
@@ -557,6 +573,12 @@ test("a failed send is retried further and further apart, then given up within t
   assert.equal(nextCard("chat", at(56)), null);
   assert.equal(nextCard("chat", at(500)), null, "given up");
   assert.equal(one<{ given_up: number }>("SELECT given_up FROM deliveries WHERE channel = 'chat'")!.given_up, 1);
+  assert.deepEqual(stateOf(at(500)).channels.find((channel) => channel.id === "chat")!.lastFailure, {
+    card: id,
+    tries: 9,
+    error: "飞书挂了",
+    givenUp: true,
+  });
   // Past an hour a channel can no longer drop a repeat, so it stops; the channel that hasn't come still gets it.
   assert.equal(nextCard("plain", at(500))?.id, id);
   // A failure of an older version doesn't hold back the newer one.
